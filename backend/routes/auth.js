@@ -71,6 +71,20 @@ function generatePKCE() {
   return { codeVerifier, codeChallenge };
 }
 
+const PENDING_STATE_TTL_MS = 10 * 60 * 1000;
+const MAX_PENDING_STATES_PER_SESSION = 10;
+
+function prunePendingStates(sessions, now) {
+  for (const [key, entry] of Object.entries(sessions)) {
+    if (
+      !entry.accessToken &&
+      now - (entry.timestamp || 0) > PENDING_STATE_TTL_MS
+    ) {
+      delete sessions[key];
+    }
+  }
+}
+
 /**
  * POST /auth/launch - Initiate SMART on FHIR OAuth2 flow
  */
@@ -91,12 +105,29 @@ router.post("/launch", (req, res) => {
     const { codeVerifier, codeChallenge } = generatePKCE();
 
     // Store session data using express-session
+    const now = Date.now();
     req.session.sessions = req.session.sessions || {};
+    prunePendingStates(req.session.sessions, now);
+
+    const pendingEntries = Object.entries(req.session.sessions).filter(
+      ([, entry]) => !entry.accessToken,
+    );
+    if (pendingEntries.length >= MAX_PENDING_STATES_PER_SESSION) {
+      pendingEntries.sort(
+        ([, a], [, b]) => (a.timestamp || 0) - (b.timestamp || 0),
+      );
+      const excessCount =
+        pendingEntries.length - MAX_PENDING_STATES_PER_SESSION + 1;
+      for (let i = 0; i < excessCount; i++) {
+        delete req.session.sessions[pendingEntries[i][0]];
+      }
+    }
+
     req.session.sessions[state] = {
       codeVerifier,
       iss: normalizedIssuer,
       launch,
-      timestamp: Date.now(),
+      timestamp: now,
     };
 
     // Build authorization URL
@@ -159,12 +190,15 @@ router.get("/callback", async (req, res) => {
     }
 
     // Clean up expired sessions (older than 10 minutes)
-    if (Date.now() - session.timestamp > 10 * 60 * 1000) {
+    if (Date.now() - session.timestamp > PENDING_STATE_TTL_MS) {
       delete req.session.sessions[state];
       return res.status(400).json({
         error: "Session expired. Please restart the authorization flow.",
       });
     }
+
+    const codeVerifier = session.codeVerifier;
+    delete session.codeVerifier;
 
     // Exchange authorization code for access token
     const tokenParams = new URLSearchParams({
@@ -172,7 +206,7 @@ router.get("/callback", async (req, res) => {
       code,
       redirect_uri: SMART_CONFIG.redirectUri,
       client_id: SMART_CONFIG.clientId,
-      code_verifier: session.codeVerifier,
+      code_verifier: codeVerifier,
     });
 
     const tokenResponse = await fetch(SMART_CONFIG.tokenUrl, {
@@ -185,6 +219,7 @@ router.get("/callback", async (req, res) => {
     });
 
     if (!tokenResponse.ok) {
+      delete req.session.sessions[state];
       logger.warn(
         "SMART token exchange was rejected by the authorization server",
       );
@@ -195,10 +230,14 @@ router.get("/callback", async (req, res) => {
     }
 
     const tokenData = await tokenResponse.json();
+    const sessionId = crypto.randomBytes(16).toString("hex");
 
-    // Store token data securely in session
-    req.session.sessions[state] = {
-      ...session,
+    // Rotate away from raw OAuth state and discard PKCE verifier after exchange
+    delete req.session.sessions[state];
+    req.session.sessions[sessionId] = {
+      iss: session.iss,
+      launch: session.launch,
+      timestamp: session.timestamp,
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
       tokenType: tokenData.token_type || "Bearer",
@@ -211,7 +250,7 @@ router.get("/callback", async (req, res) => {
     // Return success response
     res.json({
       message: "Authorization successful",
-      sessionId: state,
+      sessionId,
       patient: tokenData.patient,
       scope: tokenData.scope,
       expiresIn: tokenData.expires_in,

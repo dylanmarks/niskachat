@@ -43,6 +43,7 @@ export class TaskManagementService {
         this.http.post<{ success: boolean; task: FHIRTask; message: string }>(
           `${environment.apiBaseUrl}/api/tasks`,
           request,
+          { withCredentials: true },
         ),
       );
 
@@ -191,6 +192,7 @@ export class TaskManagementService {
           `${environment.apiBaseUrl}/api/tasks/${taskId}/comments`,
           { text: commentText },
           {
+            withCredentials: true,
             headers: {
               'If-Match': `W/"${task.meta?.versionId ?? '1'}"`,
             },
@@ -321,7 +323,11 @@ export class TaskManagementService {
   }
 
   private generateSessionId(): string {
-    return `session-${String(Date.now())}-${Math.random().toString(36).slice(2, 11)}`;
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-fallback`;
+    return `session-${String(Date.now())}-${randomPart}`;
   }
 
   /**

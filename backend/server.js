@@ -34,6 +34,13 @@ if (process.env.NODE_ENV !== "test" && !sessionSecret) {
 // Security middleware
 app.use(helmet());
 
+if (
+  process.env.TRUST_PROXY === "true" ||
+  process.env.NODE_ENV === "production"
+) {
+  app.set("trust proxy", 1);
+}
+
 // Session middleware - uses in-memory store for development
 app.use(
   session({
@@ -44,6 +51,7 @@ app.use(
       secure: process.env.NODE_ENV === "production",
       httpOnly: true,
       sameSite: "lax",
+      maxAge: 8 * 60 * 60 * 1000,
     },
   }),
 );
@@ -113,12 +121,13 @@ app.get("/", (req, res) => {
 });
 
 // 404 handler
-app.use("*", (req, res) => {
+app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
 // Error handler
-app.use((err, req, res) => {
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, _next) => {
   logger.error("Unhandled request error:", err?.name || "UnknownError");
   res.status(500).json({ error: "Something went wrong!" });
 });

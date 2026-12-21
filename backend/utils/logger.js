@@ -6,8 +6,20 @@ function shouldLog(level) {
   return LEVELS[level] <= LEVELS[currentLevel];
 }
 
-function log(level, args, opts = {}) {
-  if (opts.phi && process.env.LOG_PHI !== "true") {
+function log(level, args) {
+  let phi = false;
+  let logArgs = args;
+  const last = logArgs[logArgs.length - 1];
+  if (
+    typeof last === "object" &&
+    last !== null &&
+    !Array.isArray(last) &&
+    Object.prototype.hasOwnProperty.call(last, "phi")
+  ) {
+    phi = Boolean(last.phi);
+    logArgs = logArgs.slice(0, -1);
+  }
+  if (phi && process.env.LOG_PHI !== "true") {
     return;
   }
   if (!shouldLog(level)) {
@@ -21,7 +33,7 @@ function log(level, args, opts = {}) {
         : level === "debug"
           ? console.debug
           : console.log;
-  method(...args);
+  method(...logArgs);
 }
 
 const logger = {

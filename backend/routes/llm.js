@@ -1,4 +1,5 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { getLLMProviderFactory } from "../providers/providerFactory.js";
 import {
   compressFHIRBundle,
@@ -10,6 +11,19 @@ import { sanitizeInput } from "../utils/sanitize-input.js";
 
 const router = express.Router();
 
+const llmRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  skip: () => process.env.NODE_ENV === "test",
+  message: {
+    error: "Too many LLM requests from this IP, please try again later.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+router.use(llmRateLimit);
+
 // Context types for different interactions
 const CONTEXT_TYPES = {
   SUMMARY: "summary",
@@ -17,6 +31,7 @@ const CONTEXT_TYPES = {
 };
 
 const MAX_QUERY_LENGTH = 1000;
+const MAX_COMPRESSED_DATA_LENGTH = 200000;
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_HISTORY_MESSAGE_LENGTH = 12000;
 const MAX_SOURCE_REFERENCES = 100;
@@ -60,6 +75,14 @@ function validateRequestBody(body) {
     (typeof body.query !== "string" || body.query.length > MAX_QUERY_LENGTH)
   ) {
     return `Question must be a string of ${MAX_QUERY_LENGTH} characters or fewer`;
+  }
+  if (
+    body.compressedData !== undefined &&
+    (typeof body.compressedData !== "string" ||
+      body.compressedData.length === 0 ||
+      body.compressedData.length > MAX_COMPRESSED_DATA_LENGTH)
+  ) {
+    return `Compressed data must be a non-empty string of ${MAX_COMPRESSED_DATA_LENGTH} characters or fewer`;
   }
   if (
     body.conversationHistory !== undefined &&

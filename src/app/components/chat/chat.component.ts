@@ -457,7 +457,11 @@ export class ChatComponent implements OnInit {
    * Generate a unique message ID
    */
   private generateMessageId(): string {
-    return `msg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Date.now().toString(36)}fallback`;
+    return `msg_${Date.now()}_${randomPart}`;
   }
 
   /**

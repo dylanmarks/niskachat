@@ -163,5 +163,28 @@ describe('SmartLaunchComponent', () => {
 
       expect(component.handleEhrLaunch).toHaveBeenCalled();
     });
+
+    it('should reject disallowed iss URLs during EHR launch', async () => {
+      mockWindow.location.search =
+        '?launch=test-launch&iss=https://unapproved.example/fhir';
+
+      await component.handleEhrLaunch();
+
+      expect(mockFhirClient.initializeSmartLaunch).not.toHaveBeenCalled();
+      expect(component.errorMessage).toContain('invalid or not allowed');
+    });
+
+    it('should allow configured iss URL during EHR launch', async () => {
+      mockWindow.location.search =
+        '?launch=test-launch&iss=https://launch.smarthealthit.org/v/r4/fhir/';
+      mockFhirClient.initializeSmartLaunch.and.resolveTo();
+
+      await component.handleEhrLaunch();
+
+      expect(mockFhirClient.initializeSmartLaunch).toHaveBeenCalledWith(
+        'https://launch.smarthealthit.org/v/r4/fhir',
+      );
+      expect(component.errorMessage).toBe('');
+    });
   });
 });

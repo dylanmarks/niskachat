@@ -1,3 +1,4 @@
+import cors from "cors";
 import express from "express";
 import session from "express-session";
 import request from "supertest";
@@ -13,6 +14,18 @@ const createTestApp = () => {
       secret: "test-secret",
       resave: false,
       saveUninitialized: false,
+    }),
+  );
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (origin && origin === "http://localhost:4200") {
+          return callback(null, origin);
+        }
+        return callback(null, false);
+      },
+      credentials: true,
     }),
   );
 
@@ -87,31 +100,26 @@ describe("FHIR Proxy Routes", () => {
         .options("/proxy/fhir/Patient")
         .set("Origin", "http://localhost:4200");
 
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(204);
       expect(response.headers["access-control-allow-origin"]).toBe(
         "http://localhost:4200",
       );
-      expect(response.headers["access-control-allow-methods"]).toBe(
-        "GET, POST, PUT, DELETE, OPTIONS",
-      );
+      expect(response.headers["access-control-allow-credentials"]).toBe("true");
     });
 
-    it("should handle OPTIONS preflight requests without origin", async () => {
+    it("should not set CORS allow-origin header without origin", async () => {
       const response = await request(app).options("/proxy/fhir/Patient");
 
       expect(response.status).toBe(200);
-      expect(response.headers["access-control-allow-origin"]).toBe("*");
-      expect(response.headers["access-control-allow-methods"]).toBe(
-        "GET, POST, PUT, DELETE, OPTIONS",
-      );
+      expect(response.headers["access-control-allow-origin"]).toBeUndefined();
     });
 
-    it("should reject OPTIONS preflight requests from unauthorized origins", async () => {
+    it("should not set CORS allow-origin header for unauthorized origins", async () => {
       const response = await request(app)
         .options("/proxy/fhir/Patient")
         .set("Origin", "https://malicious-site.example.com");
 
-      expect(response.status).toBe(403);
+      expect(response.status).toBe(200);
       expect(response.headers["access-control-allow-origin"]).toBeUndefined();
     });
   });

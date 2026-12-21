@@ -1,28 +1,65 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { v4 as uuidv4 } from "uuid";
 import logger from "../utils/logger.js";
 
 const router = express.Router();
 
+const tasksRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  skip: () => process.env.NODE_ENV === "test",
+  message: {
+    error: "Too many task requests from this IP, please try again later.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+router.use(tasksRateLimit);
+
 // This is deliberately a demo repository, not a FHIR repository. Keeping each
 // session in a separate store prevents records loaded in one browser session
 // from being exposed to another while making the persistence boundary explicit.
 const taskStores = new Map();
+const MAX_SESSIONS = 1000;
+const MAX_TASKS_PER_SESSION = 100;
+const SESSION_TTL_MS = 60 * 60 * 1000;
 const VALID_PRIORITIES = new Set(["routine", "urgent", "asap", "stat"]);
 
+function pruneExpiredSessions(now) {
+  for (const [sessionId, entry] of taskStores.entries()) {
+    if (now - entry.lastAccessed > SESSION_TTL_MS) {
+      taskStores.delete(sessionId);
+    }
+  }
+}
+
 function getTaskStore(req) {
+  const now = Date.now();
+  pruneExpiredSessions(now);
+
   // Assigning a store identifier makes the otherwise-empty Express session
   // persistent when saveUninitialized is disabled.
   if (!req.session.taskStoreId) {
     req.session.taskStoreId = uuidv4();
   }
 
-  let store = taskStores.get(req.session.taskStoreId);
-  if (!store) {
-    store = new Map();
-    taskStores.set(req.session.taskStoreId, store);
+  let entry = taskStores.get(req.session.taskStoreId);
+  if (!entry) {
+    while (taskStores.size >= MAX_SESSIONS) {
+      const oldestKey = taskStores.keys().next().value;
+      if (oldestKey === undefined) break;
+      taskStores.delete(oldestKey);
+    }
+    entry = { tasks: new Map(), lastAccessed: now };
+    taskStores.set(req.session.taskStoreId, entry);
+  } else {
+    entry.lastAccessed = now;
+    taskStores.delete(req.session.taskStoreId);
+    taskStores.set(req.session.taskStoreId, entry);
   }
-  return store;
+  return entry.tasks;
 }
 
 function validateRequiredString(value, fieldName, maxLength) {
@@ -146,7 +183,15 @@ router.post("/", (req, res) => {
         : {}),
     };
 
-    getTaskStore(req).set(task.id, task);
+    const store = getTaskStore(req);
+    if (!store.has(task.id) && store.size >= MAX_TASKS_PER_SESSION) {
+      return res.status(429).json({
+        error: "Task limit reached",
+        details: `Maximum of ${MAX_TASKS_PER_SESSION} tasks per session exceeded`,
+      });
+    }
+
+    store.set(task.id, task);
     setVersionEtag(res, task);
     logger.info("Demo task created");
     return res.status(201).json({ success: true, task });

@@ -1,5 +1,5 @@
 import express from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import logger from "../utils/logger.js";
 import { sanitizePath } from "../utils/sanitize-path.js";
 import { getAccessToken } from "./auth.js";
@@ -61,7 +61,10 @@ function validateFhirRequest(req, res, next) {
   }
 
   // Sanitize path to prevent traversal
-  const sanitizedPath = sanitizePath(req.params.path, "/");
+  const rawPath = Array.isArray(req.params.path)
+    ? req.params.path.join("/")
+    : req.params.path || "";
+  const sanitizedPath = sanitizePath(rawPath, "/");
   if (!sanitizedPath) {
     return res.status(400).json({
       error: "Invalid path parameter",
@@ -99,14 +102,33 @@ async function proxyFhirRequest(req, res) {
     delete otherParams.sessionId;
     const { tokenData } = req;
 
-    // Build target URL
-    const fhirBaseUrl = tokenData.iss;
-    let targetUrl = `${fhirBaseUrl}/${path}`;
+    // Build target URL with strict origin and base-path prefix validation
+    const baseUrl = new URL(tokenData.iss);
+    const normalizedBasePath = baseUrl.pathname.replace(/\/+$/, "");
+    const relativePath = path.replace(/^\/+/, "");
+    const targetUrl = new URL(baseUrl.toString());
+    targetUrl.pathname = relativePath
+      ? `${normalizedBasePath}/${relativePath}`
+      : normalizedBasePath || "/";
+
+    if (
+      targetUrl.origin !== baseUrl.origin ||
+      (normalizedBasePath !== "" &&
+        targetUrl.pathname !== normalizedBasePath &&
+        !targetUrl.pathname.startsWith(`${normalizedBasePath}/`))
+    ) {
+      return res.status(400).json({
+        error: "Invalid target URL",
+      });
+    }
 
     // Add query parameters (excluding sessionId)
-    const queryParams = new URLSearchParams(otherParams);
-    if (queryParams.toString()) {
-      targetUrl += `?${queryParams.toString()}`;
+    for (const [key, value] of Object.entries(otherParams)) {
+      if (Array.isArray(value)) {
+        value.forEach((v) => targetUrl.searchParams.append(key, String(v)));
+      } else if (value !== undefined) {
+        targetUrl.searchParams.append(key, String(value));
+      }
     }
 
     // Prepare headers
@@ -143,7 +165,7 @@ async function proxyFhirRequest(req, res) {
       fetchOptions.body = JSON.stringify(req.body);
     }
 
-    const response = await fetch(targetUrl, fetchOptions);
+    const response = await fetch(targetUrl.toString(), fetchOptions);
 
     // Handle authentication errors
     if (response.status === 401) {
@@ -153,13 +175,19 @@ async function proxyFhirRequest(req, res) {
       });
     }
 
-    // Copy response headers
-    const responseHeaders = [
-      "content-type",
-      "cache-control",
-      "etag",
-      "last-modified",
-    ];
+    // Copy safe response headers
+    const upstreamContentType = response.headers.get("content-type");
+    const safeContentType =
+      upstreamContentType &&
+      /^application\/(?:(?:fhir|problem)\+)?json(?:\s*;.*)?$/i.test(
+        upstreamContentType.trim(),
+      )
+        ? upstreamContentType
+        : "application/fhir+json";
+    res.set("content-type", safeContentType);
+    res.set("X-Content-Type-Options", "nosniff");
+
+    const responseHeaders = ["cache-control", "etag", "last-modified"];
     responseHeaders.forEach((header) => {
       if (response.headers.get(header)) {
         res.set(header, response.headers.get(header));
@@ -197,45 +225,11 @@ async function proxyFhirRequest(req, res) {
   }
 }
 
-// Allowed origins for CORS validation
-const allowedOriginsEnv = process.env.CORS_ORIGINS || "";
-const allowedOrigins = allowedOriginsEnv
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-if (allowedOrigins.length === 0) {
-  allowedOrigins.push(
-    process.env.NODE_ENV === "production"
-      ? "https://yourdomain.com"
-      : "http://localhost:4200",
-  );
-}
-
-/**
- * Handle OPTIONS requests for CORS preflight with origin validation
- */
-router.options("*", (req, res) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    if (allowedOrigins.includes(origin)) {
-      res.set("Access-Control-Allow-Origin", origin);
-    } else {
-      return res.sendStatus(403);
-    }
-  } else {
-    res.set("Access-Control-Allow-Origin", "*");
-  }
-  res.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.sendStatus(200);
-});
-
 /**
  * GET /proxy/fhir/:path - Proxy FHIR GET requests
  */
 router.get(
-  "/fhir/:path(*)",
+  "/fhir/{*path}",
   validateFhirRequest,
   authenticate,
   proxyFhirRequest,
@@ -245,7 +239,7 @@ router.get(
  * POST /proxy/fhir/:path - Proxy FHIR POST requests
  */
 router.post(
-  "/fhir/:path(*)",
+  "/fhir/{*path}",
   validateFhirRequest,
   authenticate,
   proxyFhirRequest,
@@ -255,7 +249,7 @@ router.post(
  * PUT /proxy/fhir/:path - Proxy FHIR PUT requests
  */
 router.put(
-  "/fhir/:path(*)",
+  "/fhir/{*path}",
   validateFhirRequest,
   authenticate,
   proxyFhirRequest,
@@ -265,7 +259,7 @@ router.put(
  * DELETE /proxy/fhir/:path - Proxy FHIR DELETE requests
  */
 router.delete(
-  "/fhir/:path(*)",
+  "/fhir/{*path}",
   validateFhirRequest,
   authenticate,
   proxyFhirRequest,
@@ -275,7 +269,7 @@ router.delete(
  * PATCH /proxy/fhir/:path - Proxy FHIR PATCH requests
  */
 router.patch(
-  "/fhir/:path(*)",
+  "/fhir/{*path}",
   validateFhirRequest,
   authenticate,
   proxyFhirRequest,

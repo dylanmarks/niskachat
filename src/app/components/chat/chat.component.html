@@ -73,9 +73,15 @@
           {{ message.content }}
         </div>
 
-        <!-- Finalized message: sanitized rich markdown HTML -->
+        <!-- Finalized message: plain text for user messages, DOMPurify-sanitized HTML for assistant messages -->
         <div
-          *ngIf="!message.isLoading && message.content"
+          *ngIf="!message.isLoading && message.content && message.isUser"
+          class="message-text"
+        >
+          {{ message.content }}
+        </div>
+        <div
+          *ngIf="!message.isLoading && message.content && !message.isUser"
           class="message-text"
           [innerHTML]="message.content"
         ></div>

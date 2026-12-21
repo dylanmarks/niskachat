@@ -564,14 +564,15 @@ export class FileUploadComponent implements OnInit, OnDestroy {
     immunizations: Immunization[];
     procedures: Procedure[];
   }): void {
-    logger.info(
-      'FileUploadComponent: loadResourcesIntoService called with resources:',
-      resources,
-    );
-    logger.info(
-      'FileUploadComponent: Number of observations:',
-      resources.observations.length,
-    );
+    logger.info('FileUploadComponent: loadResourcesIntoService called', {
+      patientCount: resources.patients.length,
+      conditionCount: resources.conditions.length,
+      observationCount: resources.observations.length,
+      medicationRequestCount: resources.medicationRequests.length,
+      allergyIntoleranceCount: resources.allergyIntolerances.length,
+      immunizationCount: resources.immunizations.length,
+      procedureCount: resources.procedures.length,
+    });
 
     // For now, we'll focus on the first patient if available
     if (resources.patients.length > 0) {
@@ -579,10 +580,7 @@ export class FileUploadComponent implements OnInit, OnDestroy {
       if (!patient) {
         throw new Error('First patient resource is undefined');
       }
-      logger.info(
-        'FileUploadComponent: Setting offline mode for patient:',
-        patient,
-      );
+      logger.info('FileUploadComponent: Setting offline mode for patient');
 
       // Update the FHIR client context with the uploaded patient and resources
       this.fhirClient.setOfflineMode({

@@ -42,15 +42,13 @@ export function loadPrompt(promptName) {
  * @returns {string} The formatted prompt
  */
 export function formatPrompt(template, variables = {}) {
-  let formatted = template;
-
-  // Replace all placeholders in the format {variableName}
-  for (const [key, value] of Object.entries(variables)) {
-    const placeholder = `{${key}}`;
-    formatted = formatted.replace(new RegExp(placeholder, "g"), value || "");
-  }
-
-  return formatted;
+  return template.replace(/\{(\w+)\}/g, (match, key) => {
+    if (!Object.prototype.hasOwnProperty.call(variables, key)) {
+      return match;
+    }
+    const value = variables[key];
+    return value === undefined || value === null ? "" : String(value);
+  });
 }
 
 /**

@@ -14,6 +14,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
+import { environment } from '../../../environments/environment';
 import {
   FhirClientService,
   FhirContext,
@@ -107,6 +108,38 @@ export class SmartLaunchComponent implements OnInit, OnDestroy {
     }
   }
 
+  private validateIssuerUrl(rawIssuer: string): string | null {
+    if (typeof rawIssuer !== 'string' || rawIssuer.length > 2048) {
+      return null;
+    }
+    try {
+      const url = new URL(rawIssuer);
+      const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(
+        url.hostname,
+      );
+      if (
+        (url.protocol !== 'https:' &&
+          !(url.protocol === 'http:' && isLoopback)) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      ) {
+        return null;
+      }
+      const normalized = url.toString().replace(/\/+$/, '');
+      const configuredIssuers = [environment.smart.issuer]
+        .filter((issuer): issuer is string => Boolean(issuer))
+        .map((issuer) => issuer.replace(/\/+$/, ''));
+      if (!configuredIssuers.includes(normalized)) {
+        return null;
+      }
+      return normalized;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Handle EHR launch
    */
@@ -123,8 +156,13 @@ export class SmartLaunchComponent implements OnInit, OnDestroy {
         throw new Error('No FHIR server URL (iss) provided in launch context');
       }
 
+      const validatedIssuer = this.validateIssuerUrl(iss);
+      if (!validatedIssuer) {
+        throw new Error('FHIR server URL (iss) is invalid or not allowed');
+      }
+
       this.statusMessage = 'Initializing SMART launch...';
-      await this.fhirClient.initializeSmartLaunch(iss);
+      await this.fhirClient.initializeSmartLaunch(validatedIssuer);
     } catch (error) {
       this.errorMessage = `EHR launch failed: ${String(error)}`;
       logger.error('EHR launch error:', error);
