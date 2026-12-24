@@ -1,5 +1,9 @@
 # NiskaChat
 
+[![CI](https://github.com/dylanmarks/niskachat/actions/workflows/on-pull-request.yml/badge.svg)](https://github.com/dylanmarks/niskachat/actions/workflows/on-pull-request.yml)
+[![CodeQL](https://github.com/dylanmarks/niskachat/actions/workflows/codeql.yml/badge.svg)](https://github.com/dylanmarks/niskachat/actions/workflows/codeql.yml)
+[![License](https://img.shields.io/github/license/dylanmarks/niskachat)](LICENSE.txt)
+
 NiskaChat is an open-source reference application for exploring healthcare
 interoperability workflows. It combines a SMART on FHIR launch flow, FHIR R4
 resource views, longitudinal observation charts, session-scoped clinical tasks,
@@ -35,6 +39,20 @@ Otipemisiwak Métis Government.
   adapters, plus streaming responses over server-sent events.
 - A no-account demo path using the example bundles in `examples/fhir-bundles`.
 
+## Key AI design decisions
+
+- **No silent cross-provider failover**: Requests only go to the explicitly
+  configured adapter (`LLM_PROVIDER`), so clinical context never crosses into a
+  different hosting boundary on error.
+- **Evidence-linked output validation**: `parseClinicalChatResponse` validates
+  structured model output and filters citations and suggested actions against
+  real FHIR resource references present in the input bundle.
+- **Upfront provider disclosure**: The chat UI displays the active provider,
+  model, and destination endpoint before a message is sent.
+- **Human-in-the-loop task creation**: Model-suggested actions are display-only
+  proposals; a user must explicitly review and create a separate session-scoped
+  demo task.
+
 ## Screenshots
 
 |                         Clinical discussion                         |                              Task workflow                              |
@@ -46,6 +64,21 @@ Otipemisiwak Métis Government.
 | ![Observation charts](docs/screenshots/03-observation-charts.png) | ![Patient records](docs/screenshots/02-patient-records.png) |
 
 ## Architecture and trust boundaries
+
+```mermaid
+flowchart LR
+  ui["Angular 22 UI (FHIR views, chat, DOMPurify)"]
+  api["Express 5 API (Helmet 8, rate limit, FHIR compression)"]
+  factory["ProviderFactory (single explicit provider)"]
+  providers["OpenRouter / Ollama / Claude / Gemini"]
+  validator["Evidence-linked JSON validator"]
+
+  ui -->|"POST /api/llm/stream (SSE)"| api
+  api --> factory
+  factory --> providers
+  providers --> validator
+  validator -->|"Validated SSE events"| ui
+```
 
 The Angular client renders FHIR data and uses `fhirclient` for the browser-based
 SMART launch. The Express backend owns the task demo API and is the only
